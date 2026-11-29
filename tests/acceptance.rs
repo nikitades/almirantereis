@@ -1,0 +1,271 @@
+//! Binds `specs/*.feature` to the real bot core + air module with fake sensor, clock and chat.
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use chrono::{DateTime, TimeZone, Utc};
+use co2_aware::air::{AirConfig, AirModule, Metric, Reading, Source};
+use co2_aware::bot::{Bot, Module, Sender};
+use co2_aware::clock::Clock;
+use co2_aware::config::Config;
+use cucumber::gherkin::Step;
+use cucumber::{World, given, then, when};
+
+const CHAT: i64 = 100;
+const USERNAME: &str = "co2_aware_bot";
+
+#[derive(Default)]
+struct FakeSource {
+    reading: Mutex<Reading>,
+    unreachable: Mutex<bool>,
+}
+
+#[async_trait]
+impl Source for FakeSource {
+    async fn read(&self) -> Result<Reading> {
+        if *self.unreachable.lock().unwrap() {
+            bail!("sensor unreachable");
+        }
+        Ok(self.reading.lock().unwrap().clone())
+    }
+}
+
+struct FakeClock(Mutex<DateTime<Utc>>);
+
+impl Clock for FakeClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[derive(Default)]
+struct FakeChat(Mutex<Vec<(i64, String)>>);
+
+#[async_trait]
+impl Sender for FakeChat {
+    async fn send(&self, chat_id: i64, text: &str) -> Result<()> {
+        self.0.lock().unwrap().push((chat_id, text.to_string()));
+        Ok(())
+    }
+}
+
+#[derive(World)]
+#[world(init = Self::new)]
+struct AirWorld {
+    cfg: AirConfig,
+    source: Arc<FakeSource>,
+    clock: Arc<FakeClock>,
+    chat: Arc<FakeChat>,
+    air: Arc<AirModule>,
+    bot: Bot,
+}
+
+impl fmt::Debug for AirWorld {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AirWorld")
+            .field("messages", &*self.chat.0.lock().unwrap())
+            .finish()
+    }
+}
+
+fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn lisbon(h: u32, m: u32) -> DateTime<Utc> {
+    chrono_tz::Europe::Lisbon
+        .with_ymd_and_hms(2026, 11, 30, h, m, 0)
+        .single()
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
+fn duration(n: u64, unit: &str) -> Duration {
+    if unit.starts_with("hour") {
+        Duration::from_secs(n * 3600)
+    } else {
+        Duration::from_secs(n * 60)
+    }
+}
+
+impl AirWorld {
+    fn new() -> Self {
+        let cfg = Config::load("config.yaml.default")
+            .expect("config.yaml.default")
+            .air
+            .expect("air section");
+        let source = Arc::new(FakeSource::default());
+        let clock = Arc::new(FakeClock(Mutex::new(lisbon(10, 0))));
+        let chat = Arc::new(FakeChat::default());
+        let air = Arc::new(AirModule::new(cfg.clone(), source.clone(), clock.clone()).unwrap());
+        let bot = Bot::new(
+            CHAT,
+            USERNAME,
+            chat.clone(),
+            vec![air.clone() as Arc<dyn Module>],
+        )
+        .unwrap();
+        Self {
+            cfg,
+            source,
+            clock,
+            chat,
+            air,
+            bot,
+        }
+    }
+
+    fn clear(&self) {
+        self.chat.0.lock().unwrap().clear();
+    }
+
+    async fn poll(&self) {
+        // Poll errors (unreachable sensor) are logged in production; here they just mean "no message".
+        let _ = self.air.tick(&self.bot.poster()).await;
+    }
+
+    async fn advance(&self, d: Duration) {
+        let step = self.cfg.poll_interval;
+        let mut elapsed = Duration::ZERO;
+        while elapsed < d {
+            *self.clock.0.lock().unwrap() += chrono::Duration::from_std(step).unwrap();
+            elapsed += step;
+            self.poll().await;
+        }
+    }
+
+    /// Messages as the reader sees them: HTML tags stripped.
+    fn messages(&self) -> Vec<(i64, String)> {
+        let msgs = self.chat.0.lock().unwrap().clone();
+        msgs.into_iter().map(|(c, t)| (c, strip_tags(&t))).collect()
+    }
+
+    fn last(&self) -> String {
+        self.messages().pop().expect("no message was sent").1
+    }
+}
+
+// --- Given: setup; actions here don't count towards "the chat receives" ---
+
+#[given(regex = r"^it is (\d{2}):(\d{2}) in Lisbon$")]
+async fn it_is(w: &mut AirWorld, h: u32, m: u32) {
+    *w.clock.0.lock().unwrap() = lisbon(h, m);
+}
+
+#[given(regex = r"^the sensor reads (.+)$")]
+async fn sensor_reads(w: &mut AirWorld, spec: String) {
+    *w.source.unreachable.lock().unwrap() = false;
+    let mut reading = w.source.reading.lock().unwrap();
+    for pair in spec.split_whitespace() {
+        let (k, v) = pair.split_once('=').expect("metric=value");
+        let metric: Metric = k.parse().unwrap();
+        if v == "unavailable" {
+            reading.remove(&metric);
+        } else {
+            reading.insert(metric, v.parse().unwrap());
+        }
+    }
+}
+
+#[given("the sensor is unreachable")]
+async fn sensor_unreachable(w: &mut AirWorld) {
+    *w.source.unreachable.lock().unwrap() = true;
+}
+
+#[given("the bot has polled the sensor")]
+async fn has_polled(w: &mut AirWorld) {
+    w.poll().await;
+    w.clear();
+}
+
+#[given(regex = r"^(\d+) (minutes?|hours?) (?:have|has) passed$")]
+async fn have_passed(w: &mut AirWorld, n: u64, unit: String) {
+    w.advance(duration(n, &unit)).await;
+    w.clear();
+}
+
+// --- When: actions whose messages are checked ---
+
+#[when("the bot polls the sensor")]
+async fn polls(w: &mut AirWorld) {
+    w.clear();
+    w.poll().await;
+}
+
+#[when(regex = r"^(\d+) (minutes?|hours?) pass(?:es)?$")]
+async fn time_passes(w: &mut AirWorld, n: u64, unit: String) {
+    w.clear();
+    w.advance(duration(n, &unit)).await;
+}
+
+#[when(regex = r#"^the chat sends "([^"]*)"$"#)]
+async fn chat_sends(w: &mut AirWorld, text: String) {
+    w.clear();
+    w.bot.handle_message(CHAT, &text).await.unwrap();
+}
+
+#[when(regex = r#"^chat (-?\d+) sends "([^"]*)"$"#)]
+async fn other_chat_sends(w: &mut AirWorld, chat: i64, text: String) {
+    w.clear();
+    w.bot.handle_message(chat, &text).await.unwrap();
+}
+
+// --- Then ---
+
+#[then("the chat receives no messages")]
+async fn receives_none(w: &mut AirWorld) {
+    let msgs = w.messages();
+    assert!(msgs.is_empty(), "expected no messages, got {msgs:#?}");
+}
+
+#[then(regex = r"^the chat receives (\d+) messages?$")]
+async fn receives_n(w: &mut AirWorld, n: usize) {
+    let msgs = w.messages();
+    assert_eq!(msgs.len(), n, "messages: {msgs:#?}");
+    assert!(
+        msgs.iter().all(|(chat, _)| *chat == CHAT),
+        "sent outside the chat: {msgs:#?}"
+    );
+}
+
+#[then(regex = r#"^the message contains "([^"]*)"$"#)]
+async fn message_contains(w: &mut AirWorld, needle: String) {
+    let last = w.last();
+    assert!(last.contains(&needle), "{needle:?} not in:\n{last}");
+}
+
+#[then(regex = r#"^the message does not contain "([^"]*)"$"#)]
+async fn message_lacks(w: &mut AirWorld, needle: String) {
+    let last = w.last();
+    assert!(
+        !last.contains(&needle),
+        "{needle:?} unexpectedly in:\n{last}"
+    );
+}
+
+#[then("the message is:")]
+async fn message_is(w: &mut AirWorld, step: &Step) {
+    let expected = step.docstring.as_deref().expect("docstring");
+    assert_eq!(w.last().trim(), expected.trim());
+}
+
+#[tokio::main]
+async fn main() {
+    AirWorld::cucumber()
+        .fail_on_skipped()
+        .filter_run_and_exit("specs", |_, _, sc| !sc.tags.iter().any(|t| t == "wip"))
+        .await;
+}

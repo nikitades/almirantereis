@@ -1,0 +1,88 @@
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Metric {
+    Co2,
+    Pm25,
+    Pm10,
+    Humidity,
+}
+
+impl Metric {
+    /// All metrics in display order.
+    pub const ALL: [Metric; 4] = [Metric::Co2, Metric::Pm25, Metric::Pm10, Metric::Humidity];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Metric::Co2 => "co2",
+            Metric::Pm25 => "pm25",
+            Metric::Pm10 => "pm10",
+            Metric::Humidity => "humidity",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Metric::Co2 => "CO₂",
+            Metric::Pm25 => "PM2.5",
+            Metric::Pm10 => "PM10",
+            Metric::Humidity => "Влажность",
+        }
+    }
+
+    pub fn format_value(self, v: f64) -> String {
+        match self {
+            Metric::Co2 => format!("{v:.0} ppm"),
+            Metric::Pm25 | Metric::Pm10 => format!("{} µg/m³", trim_one_decimal(v)),
+            Metric::Humidity => format!("{} %", trim_one_decimal(v)),
+        }
+    }
+}
+
+impl FromStr for Metric {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Metric::ALL
+            .into_iter()
+            .find(|m| m.key() == s)
+            .ok_or_else(|| format!("unknown metric {s:?}"))
+    }
+}
+
+fn trim_one_decimal(v: f64) -> String {
+    let s = format!("{v:.1}");
+    match s.strip_suffix(".0") {
+        Some(t) => t.to_string(),
+        None => s,
+    }
+}
+
+/// One sample; a metric missing from the map is unavailable.
+pub type Reading = HashMap<Metric, f64>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Level {
+    #[default]
+    Green,
+    Yellow,
+    Red,
+    Black,
+}
+
+impl Level {
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Level::Green => "🟢",
+            Level::Yellow => "🟡",
+            Level::Red => "🔴",
+            Level::Black => "⚫",
+        }
+    }
+}
+
+pub const UNKNOWN_EMOJI: &str = "⚪";

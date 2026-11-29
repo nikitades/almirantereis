@@ -1,0 +1,10 @@
+services:
+  co2-aware:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./secrets.yaml:/config/secrets.yaml:ro
+    extra_hosts:
+      # Lets config use http://host.docker.internal:8123 for a HA on the same machine.
+      - "host.docker.internal:host-gateway"

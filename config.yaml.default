@@ -1,0 +1,45 @@
+# Copy to config.yaml and adjust. Tokens live in secrets.yaml (see secrets.yaml.default).
+
+telegram:
+  # The group/channel the bot posts to and takes commands from; every other chat is ignored.
+  # Supergroups/channels look like -1001234567890.
+  chat_id: -1001234567890
+
+home_assistant:
+  # From inside docker compose a HA on the same machine is http://host.docker.internal:8123.
+  url: https://ha.nikitades.com
+
+# Air quality module. Remove the whole section to disable it.
+air:
+  poll_interval: 1m
+  # Repeat the notification while anything stays non-green this long.
+  reminder_after: 4h
+  timezone: Europe/Lisbon
+  # No notifications in [from, to); anything held back is posted once at `to`.
+  quiet_hours:
+    from: "00:00"
+    to: "08:00"
+
+  # Levels: green < yellow < red < black.
+  # above: value >= threshold reaches the level; below: value < threshold reaches it.
+  # hysteresis: how far back past a threshold the value must go before the level drops,
+  #   so readings hovering at a boundary don't trigger repeated notifications.
+  # entity: Home Assistant entity id (Settings → Devices → your Qingping → entity ids).
+  metrics:
+    co2: # ppm
+      entity: sensor.living_room_air_monitor_co2_carbon_dioxide
+      hysteresis: 50
+      above: { yellow: 1000, red: 1600, black: 2000 }
+    pm25: # µg/m³
+      entity: sensor.living_room_air_monitor_pm2_5_density
+      hysteresis: 3
+      above: { yellow: 15, red: 35, black: 55 }
+    pm10: # µg/m³
+      entity: sensor.living_room_air_monitor_pm10_density
+      hysteresis: 5
+      above: { yellow: 45, red: 100, black: 150 }
+    humidity: # %, comfortable 40–65
+      entity: sensor.living_room_air_monitor_humidity
+      hysteresis: 2
+      above: { yellow: 65, red: 75, black: 80 }
+      below: { yellow: 40, red: 30, black: 20 }
