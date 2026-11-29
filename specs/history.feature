@@ -1,7 +1,7 @@
 Feature: History chart
   Every poll is stored. /now answers with a picture of the last 24 hours of every metric
   (level zones drawn from the configured thresholds), captioned with the current measurements.
-  Pictures come in 3 styles that take turns.
+  Pictures come in 50 styles in random order: every style is shown once before any repeats.
 
   Background:
     Given it is 10:00 in Lisbon
@@ -39,13 +39,12 @@ Feature: History chart
     And the message contains "🟢 CO₂ — 600 ppm"
 
   @HIST-003
-  Scenario: Picture styles take turns
+  Scenario: Every picture style is shown once before any repeats
     Given the sensor reads co2=600 pm25=5 pm10=10 humidity=50
     And 1 hour has passed
-    When the chat sends "/now" 4 times
-    Then the chat receives 4 pictures
-    And pictures 1, 2 and 3 are all different
-    And picture 4 is the same as picture 1
+    When the chat sends "/now" 50 times
+    Then the chat receives 50 pictures
+    And all pictures are different
 
   @HIST-004
   Scenario: /now with the chart works during quiet hours

@@ -3,6 +3,9 @@
 //!
 //! Pictures are composed as SVG and rasterised with resvg; fonts are embedded from `assets/fonts`.
 
+mod dog;
+mod meme;
+mod scene;
 mod svg;
 mod theme;
 
@@ -20,8 +23,8 @@ use super::metric::Level;
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 1280;
 
-/// Number of picture styles; /history cycles through them.
-pub const STYLES: usize = theme::THEMES.len();
+/// Number of picture styles.
+pub const STYLES: usize = theme::TEMPLATES.len();
 
 /// A value band with one level: `lo <= v < hi` (bounds may be infinite).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,7 +111,7 @@ pub fn render(
     to: DateTime<Utc>,
     style: usize,
 ) -> Result<Vec<u8>> {
-    let doc = svg::document(cfg, series, from, to, &theme::THEMES[style % STYLES])?;
+    let doc = svg::document(cfg, series, from, to, &theme::Theme::new(style))?;
     rasterize(&doc)
 }
 
@@ -218,7 +221,7 @@ mod tests {
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
             assert!(!seen.contains(&png), "style {style} repeats another one");
             if let Some(dir) = &dir {
-                std::fs::write(format!("{dir}/style-{style}.png"), &png).unwrap();
+                std::fs::write(format!("{dir}/style-{style:02}.png"), &png).unwrap();
             }
             seen.push(png);
         }

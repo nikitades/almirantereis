@@ -77,7 +77,7 @@ pub fn document(
         r#"<g transform="translate({dx} 0)">"#,
         dx = w as f64 - 1200.0
     )?;
-    (t.backdrop)(&mut s, t)?;
+    t.backdrop(&mut s)?;
     s.push_str("</g>");
     header_text(&mut s, cfg, from, to, t)?;
 
@@ -101,7 +101,6 @@ pub fn document(
 }
 
 fn defs(s: &mut String, t: &Theme) -> Result<()> {
-    let (w, h) = (WIDTH, HEIGHT);
     write!(
         s,
         r##"<defs>
@@ -111,15 +110,15 @@ fn defs(s: &mut String, t: &Theme) -> Result<()> {
 <pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="10" fill="#fff" fill-opacity="0.07"/></pattern>
 <linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{a}" stop-opacity="0.28"/><stop offset="1" stop-color="{a}" stop-opacity="0"/></linearGradient>
 <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{c}" stop-opacity="0.92"/><stop offset="1" stop-color="{c}" stop-opacity="0.78"/></linearGradient>
-<filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-<filter id="softglow" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-<filter id="bigglow" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><feGaussianBlur stdDeviation="14" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-<filter id="blur" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="glow" x="-0.5" y="-0.5" width="2" height="2"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="softglow" x="-0.3" y="-0.3" width="1.6" height="1.6"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="bigglow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="14" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="blur" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="22"/></filter>
 </defs>"##,
-        b0 = t.bg.0,
-        b1 = t.bg.1,
-        a = t.accent,
-        c = t.card,
+        b0 = t.p.bg.0,
+        b1 = t.p.bg.1,
+        a = t.p.accent,
+        c = t.p.card,
     )?;
     Ok(())
 }
@@ -137,8 +136,8 @@ fn header_text(
         from.with_timezone(&tz).format("%d.%m %H:%M"),
         to.with_timezone(&tz).format("%d.%m %H:%M")
     );
-    let (acc, acc2, text, muted) = (t.accent, t.accent2, t.text, t.muted);
-    let tag = esc(t.tag);
+    let (acc, acc2, text, muted) = (t.p.accent, t.p.accent2, t.p.text, t.p.muted);
+    let tag = esc(&t.tag());
     write!(
         s,
         r#"<g font-family="{MONO_FONT}">
@@ -185,7 +184,7 @@ fn panel(
     let mc = cfg.metric(m);
     let (x0, x1, top, bottom) = card;
     let (plot_x0, plot_x1) = (x0 + 84.0, x1 - 30.0);
-    let (acc, acc2, text, muted, grid) = (t.accent, t.accent2, t.text, t.muted, t.grid);
+    let (acc, acc2, text, muted, grid) = (t.p.accent, t.p.accent2, t.p.text, t.p.muted, t.p.grid);
 
     // Card with chamfered corners and bright corner brackets.
     let c = CHAMFER;
@@ -255,6 +254,16 @@ fn panel(
     let xs =
         |at: DateTime<Utc>| plot_x0 + (at - from).num_seconds() as f64 / span * (plot_x1 - plot_x0);
     let ys = |v: f64| py1 - (v - lo) / (hi - lo) * (py1 - py0);
+
+    // Line glow limited to this plot: objectBoundingBox filters drop flat (zero-height) lines.
+    write!(
+        s,
+        r#"<defs><filter id="pglow{index}" filterUnits="userSpaceOnUse" x="{fx}" y="{fy}" width="{fw}" height="{fh}"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>"#,
+        fx = plot_x0 - 20.0,
+        fy = py0 - 20.0,
+        fw = plot_x1 - plot_x0 + 40.0,
+        fh = py1 - py0 + 40.0,
+    )?;
 
     // Zone bands.
     let all = zones(mc);
@@ -374,7 +383,7 @@ fn panel(
             if let (Some(level), true) = (level, seg.len() >= 2) {
                 write!(
                     s,
-                    r#"<polyline points="{p}" fill="none" stroke="{c}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)"/>"#,
+                    r#"<polyline points="{p}" fill="none" stroke="{c}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" filter="url(#pglow{index})"/>"#,
                     p = seg.join(" "),
                     c = level_color(level),
                 )?;
@@ -409,13 +418,13 @@ fn panel(
 }
 
 fn footer(s: &mut String, t: &Theme) -> Result<()> {
-    let (muted, acc) = (t.muted, t.accent);
+    let (muted, acc) = (t.p.muted, t.p.accent);
     let y = HEIGHT as f64 - 14.0;
     write!(
         s,
         r#"<g font-family="{MONO_FONT}" font-size="14" letter-spacing="2"><text x="34" y="{y}" fill="{muted}">SYS://CO2-AWARE · K9 AIR UNIT</text><text x="{x}" y="{y}" fill="{acc}" text-anchor="end">{name}</text></g>"#,
         x = WIDTH as f64 - 34.0,
-        name = esc(t.name),
+        name = esc(&t.footer()),
     )?;
     Ok(())
 }

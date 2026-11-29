@@ -356,6 +356,13 @@ async fn pictures_differ(w: &mut AirWorld, list: String, last: usize) {
     }
 }
 
+#[then("all pictures are different")]
+async fn all_pictures_differ(w: &mut AirWorld) {
+    let pics: Vec<Vec<u8>> = w.sent().into_iter().filter_map(|s| s.picture).collect();
+    let unique: std::collections::HashSet<&Vec<u8>> = pics.iter().collect();
+    assert_eq!(unique.len(), pics.len(), "some pictures repeat");
+}
+
 #[then(regex = r"^picture (\d+) is the same as picture (\d+)$")]
 async fn pictures_same(w: &mut AirWorld, a: usize, b: usize) {
     assert!(w.picture(a) == w.picture(b), "pictures {a} and {b} differ");

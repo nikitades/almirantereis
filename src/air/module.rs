@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
@@ -37,8 +36,56 @@ pub struct AirModule {
     clock: Arc<dyn Clock>,
     history: Arc<History>,
     state: Mutex<State>,
-    /// Picture style for the next /now; styles take turns.
-    next_style: AtomicUsize,
+    /// Picture styles in random order.
+    styles: Mutex<StyleBag>,
+}
+
+/// Hands out picture styles in random order: each one once before any repeats,
+/// and never the same one twice in a row.
+struct StyleBag {
+    order: Vec<usize>,
+    last: Option<usize>,
+    rng: u64,
+}
+
+impl StyleBag {
+    fn new() -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
+        Self {
+            order: Vec::new(),
+            last: None,
+            rng: seed,
+        }
+    }
+
+    /// splitmix64
+    fn rand(&mut self) -> u64 {
+        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn next(&mut self) -> usize {
+        if self.order.is_empty() {
+            self.order = (0..chart::STYLES).collect();
+            for i in (1..self.order.len()).rev() {
+                let j = (self.rand() % (i as u64 + 1)) as usize;
+                self.order.swap(i, j);
+            }
+            // Styles are popped from the end; don't start a round with the previous one.
+            let n = self.order.len();
+            if n > 1 && self.order.last() == self.last.as_ref() {
+                self.order.swap(0, n - 1);
+            }
+        }
+        let style = self.order.pop().unwrap_or(0);
+        self.last = Some(style);
+        style
+    }
 }
 
 /// How far back the /now chart looks.
@@ -61,7 +108,7 @@ impl AirModule {
             clock,
             history,
             state: Mutex::default(),
-            next_style: AtomicUsize::new(0),
+            styles: Mutex::new(StyleBag::new()),
         })
     }
 
@@ -90,7 +137,7 @@ impl AirModule {
                 return Reply::Text(text);
             }
         };
-        let style = self.next_style.fetch_add(1, Ordering::Relaxed);
+        let style = self.styles.lock().unwrap().next();
         let cfg = self.cfg.clone();
         let png =
             tokio::task::spawn_blocking(move || chart::render(&cfg, &series, from, now, style))
@@ -210,6 +257,27 @@ impl Module for AirModule {
             if let Err(e) = self.tick(&poster).await {
                 log::warn!("air: poll failed: {e:#}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_bag_shows_every_style_before_repeating_and_never_twice_in_a_row() {
+        let mut bag = StyleBag::new();
+        let mut prev = None;
+        for _ in 0..20 {
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..chart::STYLES {
+                let s = bag.next();
+                assert_ne!(Some(s), prev);
+                prev = Some(s);
+                seen.insert(s);
+            }
+            assert_eq!(seen.len(), chart::STYLES);
         }
     }
 }
