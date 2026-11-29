@@ -34,12 +34,24 @@ impl Metric {
         }
     }
 
-    pub fn format_value(self, v: f64) -> String {
+    pub fn unit(self) -> &'static str {
         match self {
-            Metric::Co2 => format!("{v:.0} ppm"),
-            Metric::Pm25 | Metric::Pm10 => format!("{} µg/m³", trim_one_decimal(v)),
-            Metric::Humidity => format!("{} %", trim_one_decimal(v)),
+            Metric::Co2 => "ppm",
+            Metric::Pm25 | Metric::Pm10 => "µg/m³",
+            Metric::Humidity => "%",
         }
+    }
+
+    /// The number alone, rounded for display.
+    pub fn format_number(self, v: f64) -> String {
+        match self {
+            Metric::Co2 => format!("{v:.0}"),
+            Metric::Pm25 | Metric::Pm10 | Metric::Humidity => trim_one_decimal(v),
+        }
+    }
+
+    pub fn format_value(self, v: f64) -> String {
+        format!("{} {}", self.format_number(v), self.unit())
     }
 }
 

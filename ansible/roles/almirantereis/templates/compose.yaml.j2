@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+services:
+  almirantereis:
+    image: {{ almirantereis_image }}
+    restart: unless-stopped
+    environment:
+      RUST_LOG: {{ almirantereis_log_level }}
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./secrets.yaml:/config/secrets.yaml:ro
+      - history:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  history:

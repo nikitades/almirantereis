@@ -5,6 +5,10 @@ services:
     volumes:
       - ./config.yaml:/config/config.yaml:ro
       - ./secrets.yaml:/config/secrets.yaml:ro
+      - history:/data
     extra_hosts:
       # Lets config use http://host.docker.internal:8123 for a HA on the same machine.
       - "host.docker.internal:host-gateway"
+
+volumes:
+  history:

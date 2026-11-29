@@ -19,6 +19,10 @@ air:
   quiet_hours:
     from: "00:00"
     to: "08:00"
+  # Every poll is stored for the /now 24h chart. In docker this is the `history` volume (/data).
+  history:
+    path: data/history.sqlite
+    retention: 30d
 
   # Levels: green < yellow < red < black.
   # above: value >= threshold reaches the level; below: value < threshold reaches it.

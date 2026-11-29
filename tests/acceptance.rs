@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
-use co2_aware::air::{AirConfig, AirModule, Metric, Reading, Source};
+use co2_aware::air::{AirConfig, AirModule, History, Metric, Reading, Source};
 use co2_aware::bot::{Bot, Module, Sender};
 use co2_aware::clock::Clock;
 use co2_aware::config::Config;
@@ -41,13 +41,34 @@ impl Clock for FakeClock {
     }
 }
 
+/// One posted item: text, or a picture with its caption.
+#[derive(Debug, Clone)]
+struct Sent {
+    chat: i64,
+    text: String,
+    picture: Option<Vec<u8>>,
+}
+
 #[derive(Default)]
-struct FakeChat(Mutex<Vec<(i64, String)>>);
+struct FakeChat(Mutex<Vec<Sent>>);
 
 #[async_trait]
 impl Sender for FakeChat {
     async fn send(&self, chat_id: i64, text: &str) -> Result<()> {
-        self.0.lock().unwrap().push((chat_id, text.to_string()));
+        self.0.lock().unwrap().push(Sent {
+            chat: chat_id,
+            text: text.to_string(),
+            picture: None,
+        });
+        Ok(())
+    }
+
+    async fn send_photo(&self, chat_id: i64, png: Vec<u8>, caption: &str) -> Result<()> {
+        self.0.lock().unwrap().push(Sent {
+            chat: chat_id,
+            text: caption.to_string(),
+            picture: Some(png),
+        });
         Ok(())
     }
 }
@@ -66,7 +87,7 @@ struct AirWorld {
 impl fmt::Debug for AirWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AirWorld")
-            .field("messages", &*self.chat.0.lock().unwrap())
+            .field("messages", &self.messages())
             .finish()
     }
 }
@@ -110,7 +131,9 @@ impl AirWorld {
         let source = Arc::new(FakeSource::default());
         let clock = Arc::new(FakeClock(Mutex::new(lisbon(10, 0))));
         let chat = Arc::new(FakeChat::default());
-        let air = Arc::new(AirModule::new(cfg.clone(), source.clone(), clock.clone()).unwrap());
+        let history = Arc::new(History::open(":memory:", cfg.history.retention).unwrap());
+        let air =
+            Arc::new(AirModule::new(cfg.clone(), source.clone(), clock.clone(), history).unwrap());
         let bot = Bot::new(
             CHAT,
             USERNAME,
@@ -150,7 +173,13 @@ impl AirWorld {
     /// Messages as the reader sees them: HTML tags stripped.
     fn messages(&self) -> Vec<(i64, String)> {
         let msgs = self.chat.0.lock().unwrap().clone();
-        msgs.into_iter().map(|(c, t)| (c, strip_tags(&t))).collect()
+        msgs.into_iter()
+            .map(|s| (s.chat, strip_tags(&s.text)))
+            .collect()
+    }
+
+    fn sent(&self) -> Vec<Sent> {
+        self.chat.0.lock().unwrap().clone()
     }
 
     fn last(&self) -> String {
@@ -217,6 +246,14 @@ async fn chat_sends(w: &mut AirWorld, text: String) {
     w.bot.handle_message(CHAT, &text).await.unwrap();
 }
 
+#[when(regex = r#"^the chat sends "([^"]*)" (\d+) times$"#)]
+async fn chat_sends_times(w: &mut AirWorld, text: String, n: usize) {
+    w.clear();
+    for _ in 0..n {
+        w.bot.handle_message(CHAT, &text).await.unwrap();
+    }
+}
+
 #[when(regex = r#"^chat (-?\d+) sends "([^"]*)"$"#)]
 async fn other_chat_sends(w: &mut AirWorld, chat: i64, text: String) {
     w.clear();
@@ -241,7 +278,7 @@ async fn receives_n(w: &mut AirWorld, n: usize) {
     );
 }
 
-#[then(regex = r#"^the message contains "([^"]*)"$"#)]
+#[then(regex = r#"^the (?:message|caption) contains "([^"]*)"$"#)]
 async fn message_contains(w: &mut AirWorld, needle: String) {
     let last = w.last();
     assert!(last.contains(&needle), "{needle:?} not in:\n{last}");
@@ -256,10 +293,72 @@ async fn message_lacks(w: &mut AirWorld, needle: String) {
     );
 }
 
-#[then("the message is:")]
+#[then(regex = r"^the (?:message|caption) is:$")]
 async fn message_is(w: &mut AirWorld, step: &Step) {
     let expected = step.docstring.as_deref().expect("docstring");
     assert_eq!(w.last().trim(), expected.trim());
+}
+
+#[then("the chat receives a picture")]
+async fn receives_picture(w: &mut AirWorld) {
+    let sent = w.sent();
+    assert_eq!(sent.len(), 1, "messages: {:#?}", w.messages());
+    assert_eq!(sent[0].chat, CHAT);
+    let png = sent[0]
+        .picture
+        .as_ref()
+        .expect("expected a picture, got text");
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
+}
+
+#[then(regex = r"^the picture is (\d+)×(\d+) pixels$")]
+async fn picture_size(w: &mut AirWorld, width: u32, height: u32) {
+    let png = w.sent().pop().and_then(|s| s.picture).expect("no picture");
+    let be = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
+    assert_eq!((be(16), be(20)), (width, height));
+}
+
+#[then(regex = r"^the chat receives (\d+) pictures$")]
+async fn receives_pictures(w: &mut AirWorld, n: usize) {
+    let sent = w.sent();
+    assert_eq!(sent.len(), n, "messages: {:#?}", w.messages());
+    assert!(sent.iter().all(|s| s.chat == CHAT && s.picture.is_some()));
+}
+
+#[then("the message has no picture")]
+async fn no_picture(w: &mut AirWorld) {
+    let last = w.sent().pop().expect("no message was sent");
+    assert!(last.picture.is_none(), "unexpected picture");
+}
+
+impl AirWorld {
+    /// The n-th (1-based) picture sent by the latest action.
+    fn picture(&self, n: usize) -> Vec<u8> {
+        let pics: Vec<Vec<u8>> = self.sent().into_iter().filter_map(|s| s.picture).collect();
+        pics.get(n - 1)
+            .unwrap_or_else(|| panic!("no picture {n}, got {}", pics.len()))
+            .clone()
+    }
+}
+
+#[then(regex = r"^pictures ((?:\d+, )*\d+) and (\d+) are all different$")]
+async fn pictures_differ(w: &mut AirWorld, list: String, last: usize) {
+    let mut ns: Vec<usize> = list.split(", ").map(|n| n.parse().unwrap()).collect();
+    ns.push(last);
+    for (i, &a) in ns.iter().enumerate() {
+        for &b in &ns[i + 1..] {
+            assert_ne!(
+                w.picture(a),
+                w.picture(b),
+                "pictures {a} and {b} are the same"
+            );
+        }
+    }
+}
+
+#[then(regex = r"^picture (\d+) is the same as picture (\d+)$")]
+async fn pictures_same(w: &mut AirWorld, a: usize, b: usize) {
+    assert!(w.picture(a) == w.picture(b), "pictures {a} and {b} differ");
 }
 
 #[tokio::main]

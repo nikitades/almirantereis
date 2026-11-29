@@ -1,14 +1,17 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, Timelike, Utc};
 
+use super::chart;
 use super::config::AirConfig;
+use super::history::History;
 use super::message::{self, MORNING_REASON};
 use super::metric::{Level, Metric, Reading};
-use crate::bot::{CommandInfo, Module, Poster};
+use crate::bot::{CommandInfo, Module, Poster, Reply};
 use crate::clock::Clock;
 
 /// Where readings come from (Home Assistant in production).
@@ -32,11 +35,22 @@ pub struct AirModule {
     quiet_to: u32,
     source: Arc<dyn Source>,
     clock: Arc<dyn Clock>,
+    history: Arc<History>,
     state: Mutex<State>,
+    /// Picture style for the next /now; styles take turns.
+    next_style: AtomicUsize,
 }
 
+/// How far back the /now chart looks.
+pub const HISTORY_WINDOW: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
 impl AirModule {
-    pub fn new(cfg: AirConfig, source: Arc<dyn Source>, clock: Arc<dyn Clock>) -> Result<Self> {
+    pub fn new(
+        cfg: AirConfig,
+        source: Arc<dyn Source>,
+        clock: Arc<dyn Clock>,
+        history: Arc<History>,
+    ) -> Result<Self> {
         cfg.validate()?;
         let (quiet_from, quiet_to) = cfg.quiet_minutes()?;
         Ok(Self {
@@ -45,7 +59,9 @@ impl AirModule {
             quiet_to,
             source,
             clock,
+            history,
             state: Mutex::default(),
+            next_style: AtomicUsize::new(0),
         })
     }
 
@@ -53,6 +69,9 @@ impl AirModule {
     pub async fn tick(&self, poster: &Poster) -> Result<()> {
         let reading = self.source.read().await?;
         let now = self.clock.now();
+        if let Err(e) = self.history.record(now, &reading) {
+            log::warn!("air: storing reading failed: {e:#}");
+        }
         if let Some(text) = self.decide(&reading, now) {
             poster.post(&text).await?;
         }
@@ -137,16 +156,28 @@ impl Module for AirModule {
     fn commands(&self) -> Vec<CommandInfo> {
         vec![CommandInfo {
             name: "now",
-            description: "📊 Текущие измерения",
+            description: "📊 Измерения и график за 24 часа",
         }]
     }
 
-    async fn handle_command(&self, name: &str) -> Result<String> {
+    async fn handle_command(&self, name: &str) -> Result<Reply> {
         match name {
             "now" => {
                 let reading = self.source.read().await?;
-                let time = self.local_time(self.clock.now());
-                Ok(message::measurements(&self.cfg, &reading, &time))
+                let now = self.clock.now();
+                let caption = message::measurements(&self.cfg, &reading, &self.local_time(now));
+                let from = now - HISTORY_WINDOW;
+                let series = self.history.since(from)?;
+                if series.values().all(Vec::is_empty) {
+                    return Ok(Reply::Text(caption));
+                }
+                let style = self.next_style.fetch_add(1, Ordering::Relaxed);
+                let cfg = self.cfg.clone();
+                let png = tokio::task::spawn_blocking(move || {
+                    chart::render(&cfg, &series, from, now, style)
+                })
+                .await??;
+                Ok(Reply::Photo { png, caption })
             }
             _ => bail!("air: unknown command /{name}"),
         }

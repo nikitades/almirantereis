@@ -1,7 +1,9 @@
 # co2-aware
 
 Telegram bot (Rust) for one group/channel. Modules plug into the bot core; the first one is
-`air`: it reads PM2.5, PM10, CO2 and temperature from Home Assistant, posts traffic-light notifications and answers `/now`.
+`air`: it reads PM2.5, PM10, CO2 and humidity from Home Assistant, posts traffic-light notifications,
+stores every poll in SQLite and answers `/now` with the measurements captioning a 24h PNG chart
+(3 cyberpunk styles with a night-vision Malinois, taking turns).
 
 ## Spec-driven workflow
 
@@ -19,9 +21,11 @@ Telegram bot (Rust) for one group/channel. Modules plug into the bot core; the f
 ## Layout
 
 - `src/bot.rs` — core: `Module` trait, command routing, chat filter, `Poster`.
-- `src/air/` — air module: config/levels/hysteresis, messages, notification state machine.
+- `src/air/` — air module: config/levels/hysteresis, messages, notification state machine,
+  `history.rs` (SQLite), `chart/` (SVG composed by hand, rasterised with resvg; zones come from config
+  thresholds; `theme.rs` holds the styles, dog art lives in `assets/dogs/*.svg`, fonts in `assets/fonts`).
 - `src/homeassistant.rs` — `Source` over the HA REST API (`/api/states/<entity>`).
-- `src/telegram.rs` — minimal Bot API client (long polling, sendMessage); strips the token from errors.
+- `src/telegram.rs` — minimal Bot API client (long polling, sendMessage, sendPhoto); strips the token from errors.
 - `src/main.rs` — wiring; reads `CONFIG_PATH` (config.yaml) and `SECRETS_PATH` (secrets.yaml).
 
 ## Commands
@@ -31,4 +35,13 @@ No local Rust toolchain is required: the Makefile falls back to the `rust:1-slim
 - `make test` — unit + acceptance
 - `make accept` — acceptance specs only
 - `make lint` — fmt + clippy
+- `SAMPLE_DIR=/src/data cargo test --lib renders_png` — render every chart style to `data/` to look at
 - `make up` / `make logs` — docker compose
+
+## Delivery
+
+- `.github/workflows/docker.yml` — fmt/clippy/tests, then a multi-arch (amd64 + arm64, native runners) image
+  pushed to Docker Hub as `nikitades/almirantereis` (`latest` on main, short sha, semver tags).
+  Needs repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+- `ansible/roles/almirantereis` — reusable role that deploys the image with docker compose;
+  `ansible/playbook.yml` runs it standalone.

@@ -1,0 +1,7 @@
+---
+almirantereis:
+  hosts:
+    home:
+      ansible_host: 192.168.1.10
+      ansible_user: ubuntu
+      almirantereis_chat_id: -1001234567890

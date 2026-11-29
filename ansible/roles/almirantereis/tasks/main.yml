@@ -1,0 +1,48 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - almirantereis_chat_id is defined
+      - almirantereis_telegram_token is defined
+      - almirantereis_ha_token is defined
+    fail_msg: set almirantereis_chat_id, almirantereis_telegram_token and almirantereis_ha_token
+    quiet: true
+
+- name: Create app directory
+  ansible.builtin.file:
+    path: "{{ almirantereis_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Template config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ almirantereis_dir }}/config.yaml"
+    mode: "0644"
+  notify: Restart almirantereis
+
+# The container runs as the distroless nonroot user (65532), which must read the secrets.
+- name: Template secrets
+  ansible.builtin.template:
+    src: secrets.yaml.j2
+    dest: "{{ almirantereis_dir }}/secrets.yaml"
+    owner: "65532"
+    group: "65532"
+    mode: "0400"
+  no_log: true
+  notify: Restart almirantereis
+
+- name: Template compose file
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ almirantereis_dir }}/compose.yaml"
+    mode: "0644"
+
+- name: Bring up almirantereis
+  community.docker.docker_compose_v2:
+    project_src: "{{ almirantereis_dir }}"
+    state: present
+    pull: "{{ 'always' if almirantereis_pull_always else 'missing' }}"
+    remove_orphans: true
+    wait: true
+  when: not ansible_check_mode

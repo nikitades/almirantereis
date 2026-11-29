@@ -133,6 +133,36 @@ pub struct AirConfig {
     pub timezone: chrono_tz::Tz,
     pub quiet_hours: QuietHours,
     pub metrics: HashMap<Metric, MetricConfig>,
+    #[serde(default)]
+    pub history: HistoryConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryConfig {
+    /// SQLite file; relative paths are resolved from the working directory.
+    #[serde(default = "default_history_path")]
+    pub path: String,
+    /// How long readings are kept.
+    #[serde(default = "default_history_retention", with = "humantime_serde")]
+    pub retention: Duration,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            path: default_history_path(),
+            retention: default_history_retention(),
+        }
+    }
+}
+
+fn default_history_path() -> String {
+    "data/history.sqlite".into()
+}
+
+fn default_history_retention() -> Duration {
+    Duration::from_secs(30 * 24 * 3600)
 }
 
 impl AirConfig {
@@ -146,6 +176,10 @@ impl AirConfig {
             "air.reminder_after must be > 0"
         );
         self.quiet_minutes()?;
+        ensure!(
+            self.history.retention >= Duration::from_secs(24 * 3600),
+            "air.history.retention must be at least 24h"
+        );
         for m in Metric::ALL {
             let Some(mc) = self.metrics.get(&m) else {
                 bail!("air.metrics.{} is missing", m.key());

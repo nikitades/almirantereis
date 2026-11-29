@@ -60,11 +60,20 @@ impl TelegramClient {
     }
 
     async fn call<T: DeserializeOwned>(&self, method: &str, body: Value) -> Result<T> {
-        // The URL contains the token: strip it from errors so it never reaches logs.
-        let resp: ApiResponse<T> = self
+        let req = self
             .client
             .post(format!("{}/{method}", self.base))
-            .json(&body)
+            .json(&body);
+        self.execute(method, req).await
+    }
+
+    async fn execute<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        req: reqwest::RequestBuilder,
+    ) -> Result<T> {
+        // The URL contains the token: strip it from errors so it never reaches logs.
+        let resp: ApiResponse<T> = req
             .send()
             .await
             .map_err(|e| anyhow!("telegram {method}: {}", e.without_url()))?
@@ -138,5 +147,22 @@ impl Sender for TelegramClient {
         )
         .await
         .map(|_| ())
+    }
+
+    async fn send_photo(&self, chat_id: i64, png: Vec<u8>, caption: &str) -> Result<()> {
+        let photo = reqwest::multipart::Part::bytes(png)
+            .file_name("history.png")
+            .mime_str("image/png")
+            .map_err(|e| anyhow!("telegram sendPhoto: {e}"))?;
+        let form = reqwest::multipart::Form::new()
+            .text("chat_id", chat_id.to_string())
+            .text("caption", caption.to_string())
+            .text("parse_mode", "HTML")
+            .part("photo", photo);
+        let req = self
+            .client
+            .post(format!("{}/sendPhoto", self.base))
+            .multipart(form);
+        self.execute::<Value>("sendPhoto", req).await.map(|_| ())
     }
 }

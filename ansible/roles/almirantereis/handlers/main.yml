@@ -1,0 +1,7 @@
+---
+- name: Restart almirantereis
+  community.docker.docker_compose_v2:
+    project_src: "{{ almirantereis_dir }}"
+    state: restarted
+    wait: true
+  when: not ansible_check_mode

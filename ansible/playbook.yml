@@ -1,0 +1,10 @@
+---
+# Standalone use: ansible-playbook -i inventory.yml playbook.yml --ask-vault-pass
+# Docker with the compose plugin must already be installed on the host.
+- name: Almirantereis air bot
+  hosts: almirantereis
+  become: true
+  vars_files:
+    - vault.yml
+  roles:
+    - almirantereis

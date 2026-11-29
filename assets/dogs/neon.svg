@@ -1,0 +1,47 @@
+<!-- Malinois head, front view, with twin neon night-vision lenses. Box 400x430. -->
+<defs>
+  <linearGradient id="n-coat" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="%COAT1%"/><stop offset="1" stop-color="%COAT2%"/>
+  </linearGradient>
+  <radialGradient id="n-lens1" cx="0.4" cy="0.4" r="0.6">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="0.3" stop-color="%LENS%"/><stop offset="1" stop-color="%LENS%" stop-opacity="0.35"/>
+  </radialGradient>
+  <radialGradient id="n-lens2" cx="0.4" cy="0.4" r="0.6">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="0.3" stop-color="%ACC2%"/><stop offset="1" stop-color="%ACC2%" stop-opacity="0.35"/>
+  </radialGradient>
+</defs>
+<!-- neck and chest with harness -->
+<path d="M128,290 C104,340 72,390 48,430 L352,430 C328,390 296,340 272,290 Z" fill="url(#n-coat)" stroke="%RIM%" stroke-width="3" filter="url(#softglow)"/>
+<path d="M70,400 C140,376 260,376 330,400 L340,430 L60,430 Z" fill="#0b0b0b" stroke="%ACC2%" stroke-width="2"/>
+<rect x="172" y="388" width="56" height="26" rx="3" fill="%ACC2%"/>
+<text x="200" y="408" font-family="JetBrains Mono" font-weight="bold" font-size="17" fill="#000" text-anchor="middle">K9</text>
+<!-- head with ears -->
+<path d="M116,152 L92,8 L176,110 C190,102 210,102 224,110 L308,8 L284,152
+         C302,192 302,232 282,262 C264,288 248,306 240,336 C232,364 216,382 200,384
+         C184,382 168,364 160,336 C152,306 136,288 118,262 C98,232 98,192 116,152 Z"
+      fill="url(#n-coat)" stroke="%RIM%" stroke-width="3" filter="url(#softglow)"/>
+<!-- inner ears -->
+<path d="M122,140 L104,40 L166,114 Z" fill="%MASK%" stroke="%RIM%" stroke-width="1.5" stroke-opacity="0.7"/>
+<path d="M278,140 L296,40 L234,114 Z" fill="%MASK%" stroke="%RIM%" stroke-width="1.5" stroke-opacity="0.7"/>
+<!-- forehead marking -->
+<path d="M200,112 L188,170 L200,182 L212,170 Z" fill="%MASK%" fill-opacity="0.5"/>
+<!-- black mask -->
+<path d="M146,226 C168,214 232,214 254,226 C256,282 244,330 238,346 C230,370 214,384 200,384
+         C186,384 170,370 162,346 C156,330 144,282 146,226 Z" fill="%MASK%" fill-opacity="0.9"/>
+<!-- nose, mouth -->
+<path d="M178,326 C184,316 216,316 222,326 C224,340 210,350 200,352 C190,350 176,340 178,326 Z" fill="#050505" stroke="%RIM%" stroke-width="1.5"/>
+<path d="M200,352 L200,364 M184,370 C192,364 208,364 216,370" fill="none" stroke="%RIM%" stroke-width="2"/>
+<!-- strap -->
+<rect x="98" y="190" width="204" height="22" fill="#0a0a0a"/>
+<line x1="98" y1="190" x2="302" y2="190" stroke="%RIM%" stroke-width="1.5" stroke-opacity="0.6"/>
+<!-- goggles -->
+<rect x="176" y="186" width="48" height="30" rx="6" fill="#151515" stroke="%RIM%" stroke-width="2"/>
+<circle cx="150" cy="201" r="38" fill="#141414" stroke="%RIM%" stroke-width="3"/>
+<circle cx="250" cy="201" r="38" fill="#141414" stroke="%RIM%" stroke-width="3"/>
+<circle cx="150" cy="201" r="26" fill="url(#n-lens1)" filter="url(#glow)"/>
+<circle cx="250" cy="201" r="26" fill="url(#n-lens2)" filter="url(#glow)"/>
+<path d="M134,190 A18,18 0 0 1 152,180" fill="none" stroke="#fff" stroke-width="3" stroke-opacity="0.8"/>
+<path d="M234,190 A18,18 0 0 1 252,180" fill="none" stroke="#fff" stroke-width="3" stroke-opacity="0.8"/>
+<!-- IR illuminator -->
+<rect x="186" y="150" width="28" height="22" rx="3" fill="#101010" stroke="%RIM%" stroke-width="1.5"/>
+<circle cx="200" cy="161" r="5" fill="#ff2a2a" filter="url(#glow)"/>

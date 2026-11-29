@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+telegram:
+  chat_id: {{ almirantereis_chat_id | int }}
+
+home_assistant:
+  url: {{ almirantereis_ha_url | to_json }}
+
+air:
+  {{ almirantereis_air | to_nice_yaml(indent=2, sort_keys=false) | indent(2) }}

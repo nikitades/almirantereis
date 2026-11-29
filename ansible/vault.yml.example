@@ -1,0 +1,4 @@
+---
+# cp vault.yml.example vault.yml && ansible-vault encrypt vault.yml
+almirantereis_telegram_token: "123456:ABC"
+almirantereis_ha_token: "eyJ..."

@@ -12,10 +12,18 @@ pub struct CommandInfo {
     pub description: &'static str,
 }
 
-/// Delivers text to a chat (Telegram in production, a recorder in tests).
+/// What a command answers with. Text and captions are Telegram HTML.
+#[derive(Debug, Clone)]
+pub enum Reply {
+    Text(String),
+    Photo { png: Vec<u8>, caption: String },
+}
+
+/// Delivers messages to a chat (Telegram in production, a recorder in tests).
 #[async_trait]
 pub trait Sender: Send + Sync {
     async fn send(&self, chat_id: i64, text: &str) -> Result<()>;
+    async fn send_photo(&self, chat_id: i64, png: Vec<u8>, caption: &str) -> Result<()>;
 }
 
 /// Handle a module uses to post into the bot's chat.
@@ -29,6 +37,15 @@ impl Poster {
     pub async fn post(&self, text: &str) -> Result<()> {
         self.sender.send(self.chat_id, text).await
     }
+
+    pub async fn reply(&self, reply: Reply) -> Result<()> {
+        match reply {
+            Reply::Text(text) => self.post(&text).await,
+            Reply::Photo { png, caption } => {
+                self.sender.send_photo(self.chat_id, png, &caption).await
+            }
+        }
+    }
 }
 
 /// A feature plugged into the bot.
@@ -36,7 +53,7 @@ impl Poster {
 pub trait Module: Send + Sync {
     fn name(&self) -> &'static str;
     fn commands(&self) -> Vec<CommandInfo>;
-    async fn handle_command(&self, name: &str) -> Result<String>;
+    async fn handle_command(&self, name: &str) -> Result<Reply>;
     /// Background work; runs for the bot's lifetime.
     async fn run(&self, poster: Poster) -> Result<()>;
 }
@@ -103,10 +120,10 @@ impl Bot {
             Ok(reply) => reply,
             Err(e) => {
                 log::warn!("command /{name} failed: {e:#}");
-                format!("⚠️ Не удалось выполнить /{name}, попробуйте позже")
+                Reply::Text(format!("⚠️ Не удалось выполнить /{name}, попробуйте позже"))
             }
         };
-        self.poster.post(&reply).await
+        self.poster.reply(reply).await
     }
 
     /// Runs every module's background work until one of them fails.

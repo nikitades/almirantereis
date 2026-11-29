@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
-use co2_aware::air::AirModule;
+use co2_aware::air::{AirModule, History};
 use co2_aware::bot::{Bot, Module};
 use co2_aware::clock::SystemClock;
 use co2_aware::config::{Config, Secrets};
@@ -38,10 +38,18 @@ async fn main() -> Result<()> {
                 &secrets.ha_token,
                 air.entities(),
             )?;
+            // `check` must not touch the real database.
+            let db = if check {
+                ":memory:"
+            } else {
+                air.history.path.as_str()
+            };
+            let history = Arc::new(History::open(db, air.history.retention)?);
             Some(Arc::new(AirModule::new(
                 air,
                 Arc::new(source),
                 Arc::new(SystemClock),
+                history,
             )?))
         }
         None => None,
@@ -49,7 +57,10 @@ async fn main() -> Result<()> {
 
     if check {
         let air = air.context("check needs the air section in the config")?;
-        println!("{}", air.handle_command("now").await?);
+        match air.handle_command("now").await? {
+            co2_aware::bot::Reply::Text(text) => println!("{text}"),
+            co2_aware::bot::Reply::Photo { caption, .. } => println!("{caption}"),
+        }
         return Ok(());
     }
 

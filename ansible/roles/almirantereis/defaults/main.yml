@@ -1,0 +1,45 @@
+---
+# Where config.yaml, secrets.yaml and compose.yaml go on the host.
+almirantereis_dir: /opt/almirantereis
+almirantereis_image: nikitades/almirantereis:latest
+# Pull a newer image on every run (true) or only when missing (false).
+almirantereis_pull_always: true
+almirantereis_log_level: info
+
+# Required: the Telegram group the bot serves (supergroups look like -100...).
+# almirantereis_chat_id: -1001234567890
+almirantereis_ha_url: https://ha.nikitades.com
+
+# Required secrets, keep them in a vault:
+# almirantereis_telegram_token: "123:abc"
+# almirantereis_ha_token: "eyJ..."
+
+# The `air` section of config.yaml (see config.yaml.default in the repo for the meaning).
+almirantereis_air:
+  poll_interval: 1m
+  reminder_after: 4h
+  timezone: Europe/Lisbon
+  quiet_hours:
+    from: "00:00"
+    to: "08:00"
+  history:
+    path: data/history.sqlite
+    retention: 30d
+  metrics:
+    co2:
+      entity: sensor.living_room_air_monitor_co2_carbon_dioxide
+      hysteresis: 50
+      above: { yellow: 1000, red: 1600, black: 2000 }
+    pm25:
+      entity: sensor.living_room_air_monitor_pm2_5_density
+      hysteresis: 3
+      above: { yellow: 15, red: 35, black: 55 }
+    pm10:
+      entity: sensor.living_room_air_monitor_pm10_density
+      hysteresis: 5
+      above: { yellow: 45, red: 100, black: 150 }
+    humidity:
+      entity: sensor.living_room_air_monitor_humidity
+      hysteresis: 2
+      above: { yellow: 65, red: 75, black: 80 }
+      below: { yellow: 40, red: 30, black: 20 }
