@@ -1,7 +1,8 @@
 Feature: Notifications
   The bot posts a notification when any metric gets worse (🟢 → 🟡 → 🔴 → ⚫),
   and repeats it every 4 hours while anything is not green.
-  Every notification shows all current readings and the ventilation advice.
+  Every notification shows all current readings and the ventilation advice,
+  as the caption of the 24-hour chart (the same picture /now posts).
   Getting better is silent.
 
   Background:
@@ -140,3 +141,11 @@ Feature: Notifications
   Scenario: All green never reminds
     When 8 hours pass
     Then the chat receives no messages
+
+  @NOTIF-014
+  Scenario: A notification comes with the 24-hour chart
+    Given the sensor reads co2=1100
+    When the bot polls the sensor
+    Then the chat receives a picture
+    And the caption contains "🚨 Уведомление"
+    And the caption contains "💨 Стоит сделать интенсивное проветривание 10 минут"

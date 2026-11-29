@@ -73,9 +73,39 @@ impl AirModule {
             log::warn!("air: storing reading failed: {e:#}");
         }
         if let Some(text) = self.decide(&reading, now) {
-            poster.post(&text).await?;
+            poster.reply(self.with_chart(text, now).await).await?;
         }
         Ok(())
+    }
+
+    /// Every message goes out as the caption of the 24-hour chart (styles take turns);
+    /// plain text only when nothing is stored yet or the chart can't be drawn.
+    async fn with_chart(&self, text: String, now: DateTime<Utc>) -> Reply {
+        let from = now - HISTORY_WINDOW;
+        let series = match self.history.since(from) {
+            Ok(s) if !s.values().all(Vec::is_empty) => s,
+            Ok(_) => return Reply::Text(text),
+            Err(e) => {
+                log::warn!("air: reading history failed: {e:#}");
+                return Reply::Text(text);
+            }
+        };
+        let style = self.next_style.fetch_add(1, Ordering::Relaxed);
+        let cfg = self.cfg.clone();
+        let png =
+            tokio::task::spawn_blocking(move || chart::render(&cfg, &series, from, now, style))
+                .await;
+        match png {
+            Ok(Ok(png)) => Reply::Photo { png, caption: text },
+            Ok(Err(e)) => {
+                log::warn!("air: drawing chart failed: {e:#}");
+                Reply::Text(text)
+            }
+            Err(e) => {
+                log::warn!("air: drawing chart failed: {e}");
+                Reply::Text(text)
+            }
+        }
     }
 
     fn is_quiet(&self, now: DateTime<Utc>) -> bool {
@@ -166,18 +196,7 @@ impl Module for AirModule {
                 let reading = self.source.read().await?;
                 let now = self.clock.now();
                 let caption = message::measurements(&self.cfg, &reading, &self.local_time(now));
-                let from = now - HISTORY_WINDOW;
-                let series = self.history.since(from)?;
-                if series.values().all(Vec::is_empty) {
-                    return Ok(Reply::Text(caption));
-                }
-                let style = self.next_style.fetch_add(1, Ordering::Relaxed);
-                let cfg = self.cfg.clone();
-                let png = tokio::task::spawn_blocking(move || {
-                    chart::render(&cfg, &series, from, now, style)
-                })
-                .await??;
-                Ok(Reply::Photo { png, caption })
+                Ok(self.with_chart(caption, now).await)
             }
             _ => bail!("air: unknown command /{name}"),
         }
