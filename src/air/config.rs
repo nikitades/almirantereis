@@ -130,6 +130,9 @@ pub struct AirConfig {
     pub poll_interval: Duration,
     #[serde(with = "humantime_serde")]
     pub reminder_after: Duration,
+    /// A level change counts only after it has held this long (filters short peaks and dips).
+    #[serde(default, with = "humantime_serde")]
+    pub confirm_after: Duration,
     pub timezone: chrono_tz::Tz,
     pub quiet_hours: QuietHours,
     pub metrics: HashMap<Metric, MetricConfig>,

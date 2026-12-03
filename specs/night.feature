@@ -1,6 +1,7 @@
 Feature: Quiet hours
   No notifications from 00:00 to 08:00 Lisbon time.
-  Whatever was held back is posted once at 08:00, if anything is still not green.
+  Whatever was held back is posted once at 08:00: the worsening or reminder if anything
+  is still not green, or the all-clear if a reported problem went away during the night.
 
   Background:
     Given it is 23:00 in Lisbon
@@ -11,22 +12,23 @@ Feature: Quiet hours
   Scenario: Worsening at night is quiet
     Given 90 minutes have passed
     And the sensor reads co2=2500
-    When the bot polls the sensor
+    When the reading holds for 5 minutes
     Then the chat receives no messages
 
   @NIGHT-002
   Scenario: Worsening just before midnight still notifies
-    Given 59 minutes have passed
+    Given 54 minutes have passed
     And the sensor reads co2=1100
-    When the bot polls the sensor
+    When the reading holds for 5 minutes
     Then the chat receives 1 message
+    And the message contains "🕒 23:59"
 
   @NIGHT-003
   Scenario: A night-time worsening is posted once at 08:00
     Given 90 minutes have passed
     And the sensor reads co2=1100
-    And the bot has polled the sensor
-    When 449 minutes pass
+    And the reading has held for 5 minutes
+    When 444 minutes pass
     Then the chat receives no messages
     When 1 minute passes
     Then the chat receives 1 message
@@ -39,17 +41,29 @@ Feature: Quiet hours
   Scenario: Nothing is posted at 08:00 if it recovered during the night
     Given 90 minutes have passed
     And the sensor reads co2=1100
-    And the bot has polled the sensor
+    And the reading has held for 5 minutes
     And 60 minutes have passed
     And the sensor reads co2=600
-    And the bot has polled the sensor
+    And the reading has held for 5 minutes
     When 8 hours pass
     Then the chat receives no messages
 
   @NIGHT-005
   Scenario: A reminder due at night is posted once at 08:00
     Given the sensor reads co2=1100
-    And the bot has polled the sensor
+    And the reading has held for 5 minutes
     When 540 minutes pass
     Then the chat receives 1 message
     And the message contains "⏰ Не в норме уже 4 ч"
+
+  @NIGHT-006
+  Scenario: A reported problem that went away at night gets an all-clear at 08:00
+    Given the sensor reads co2=1100
+    And the reading has held for 5 minutes
+    And 2 hours have passed
+    And the sensor reads co2=600
+    And the reading has held for 5 minutes
+    When 7 hours pass
+    Then the chat receives 1 message
+    And the message contains "✅ Воздух в норме"
+    And the message contains "🕒 08:00"

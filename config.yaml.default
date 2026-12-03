@@ -14,6 +14,8 @@ air:
   poll_interval: 1m
   # Repeat the notification while anything stays non-green this long.
   reminder_after: 4h
+  # A level change (worse or better) counts only once it has held this long, so short peaks are ignored.
+  confirm_after: 5m
   timezone: Europe/Lisbon
   # No notifications in [from, to); anything held back is posted once at `to`.
   quiet_hours:

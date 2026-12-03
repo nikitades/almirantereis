@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, TimeDelta, Timelike, Utc};
 
 use super::chart;
 use super::config::AirConfig;
@@ -19,12 +19,60 @@ pub trait Source: Send + Sync {
     async fn read(&self) -> Result<Reading>;
 }
 
+/// One metric's level, changed only once a new level has held for `confirm_after`.
+#[derive(Default)]
+struct Track {
+    level: Level,
+    /// For each level above the current one: since when readings have stayed at or above it;
+    /// for each level below: since when they have stayed at or below it.
+    since: [Option<DateTime<Utc>>; 4],
+}
+
+impl Track {
+    fn update(&mut self, raw: Level, now: DateTime<Utc>, hold: TimeDelta) {
+        let held = |since: Option<DateTime<Utc>>| since.is_some_and(|t| now - t >= hold);
+        for (i, l) in Level::ALL.into_iter().enumerate() {
+            let on = (l > self.level && raw >= l) || (l < self.level && raw <= l);
+            self.since[i] = if on {
+                self.since[i].or(Some(now))
+            } else {
+                None
+            };
+        }
+        // Worse first, as far as it has held; otherwise better, as far as it has held.
+        let up = Level::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|&(i, l)| l > self.level && held(self.since[i]))
+            .map(|(_, l)| l)
+            .max();
+        let down = Level::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|&(i, l)| l < self.level && held(self.since[i]))
+            .map(|(_, l)| l)
+            .min();
+        if let Some(next) = up.or(down) {
+            let rising = next > self.level;
+            self.level = next;
+            // Runs further in the same direction keep going; the rest mean something else now.
+            for (i, l) in Level::ALL.into_iter().enumerate() {
+                if (rising && l <= next) || (!rising && l >= next) {
+                    self.since[i] = None;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
-    levels: HashMap<Metric, Level>,
+    tracks: HashMap<Metric, Track>,
+    /// Levels as of the last notification.
+    reported: HashMap<Metric, Level>,
     /// When the reminder countdown started; `None` while everything is green.
     timer_start: Option<DateTime<Utc>>,
-    /// A notification was held back by quiet hours.
+    /// A worsening was held back by quiet hours.
     pending: bool,
 }
 
@@ -176,51 +224,73 @@ impl AirModule {
 
     fn decide(&self, reading: &Reading, now: DateTime<Utc>) -> Option<String> {
         let mut st = self.state.lock().unwrap();
+        let hold = TimeDelta::from_std(self.cfg.confirm_after).unwrap_or(TimeDelta::MAX);
 
         let mut worsened = Vec::new();
+        let mut improved = Vec::new();
+        let mut big_improvement = false;
         let mut worst = Level::Green;
+        let mut levels = HashMap::new();
         for m in Metric::ALL {
-            let prev = st.levels.get(&m).copied().unwrap_or_default();
-            let cur = match reading.get(&m) {
-                Some(&v) => self.cfg.metric(m).next_level(prev, v),
-                None => prev,
-            };
+            let track = st.tracks.entry(m).or_default();
+            let prev = track.level;
+            if let Some(&v) = reading.get(&m) {
+                let raw = self.cfg.metric(m).next_level(prev, v);
+                track.update(raw, now, hold);
+            }
+            let cur = track.level;
             if cur > prev {
                 worsened.push(message::worsened_reason(m, prev, cur));
             }
-            st.levels.insert(m, cur);
+            let reported = st.reported.get(&m).copied().unwrap_or_default();
+            if cur < reported {
+                improved.push(message::improved_reason(m, reported, cur));
+                big_improvement |= reported as usize - cur as usize >= 2;
+            }
+            levels.insert(m, cur);
             worst = worst.max(cur);
         }
 
         let quiet = self.is_quiet(now);
-        let reason = if worst == Level::Green {
+        if worst == Level::Green {
             st.timer_start = None;
             st.pending = false;
+        }
+        let text = |reason: String, recovered: bool| {
+            let time = self.local_time(now);
+            if recovered {
+                message::recovered(&self.cfg, reading, &reason, &time)
+            } else {
+                message::notification(&self.cfg, reading, &reason, &time)
+            }
+        };
+        let text = if quiet {
+            if worst != Level::Green {
+                st.timer_start.get_or_insert(now);
+                st.pending |= !worsened.is_empty();
+            }
             None
-        } else if quiet {
-            st.timer_start.get_or_insert(now);
-            st.pending |= !worsened.is_empty();
-            None
+        } else if worst == Level::Green {
+            // Back to green after something was reported.
+            (!improved.is_empty()).then(|| text(improved.join("\n"), true))
         } else if !worsened.is_empty() {
-            Some(worsened.join("\n"))
+            Some(text(worsened.join("\n"), false))
         } else if st.pending {
-            Some(MORNING_REASON.to_string())
+            Some(text(MORNING_REASON.to_string(), false))
+        } else if big_improvement {
+            Some(text(improved.join("\n"), false))
         } else {
             let start = *st.timer_start.get_or_insert(now);
             let elapsed = (now - start).to_std().unwrap_or_default();
             (elapsed >= self.cfg.reminder_after)
-                .then(|| message::reminder_reason(self.cfg.reminder_after))
+                .then(|| text(message::reminder_reason(self.cfg.reminder_after), false))
         };
 
-        let reason = reason?;
-        st.timer_start = Some(now);
+        let text = text?;
+        st.timer_start = (worst != Level::Green).then_some(now);
         st.pending = false;
-        Some(message::notification(
-            &self.cfg,
-            reading,
-            &reason,
-            &self.local_time(now),
-        ))
+        st.reported = levels;
+        Some(text)
     }
 }
 

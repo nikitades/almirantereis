@@ -4,7 +4,8 @@ Telegram bot (Rust) for one group/channel. Modules plug into the bot core; the f
 `air`: it reads PM2.5, PM10, CO2 and humidity from Home Assistant, posts traffic-light notifications,
 stores every poll in SQLite and answers `/now` with the measurements captioning a 24h PNG chart
 (50 cyberpunk styles with a night-vision Malinois, random order, all shown before any repeats);
-notifications come with the same chart.
+notifications come with the same chart. A level change counts only after holding `confirm_after` (5m);
+improvements are reported on all-green or a two-level drop since the last notification.
 
 ## Spec-driven workflow
 

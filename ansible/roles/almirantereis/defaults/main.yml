@@ -18,6 +18,7 @@ almirantereis_ha_url: https://ha.nikitades.com
 almirantereis_air:
   poll_interval: 1m
   reminder_after: 4h
+  confirm_after: 5m
   timezone: Europe/Lisbon
   quiet_hours:
     from: "00:00"

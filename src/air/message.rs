@@ -47,6 +47,19 @@ pub fn notification(cfg: &AirConfig, r: &Reading, reason: &str, time: &str) -> S
     )
 }
 
+/// "Everything is green again": no ventilation advice.
+pub fn recovered(cfg: &AirConfig, r: &Reading, reason: &str, time: &str) -> String {
+    format!(
+        "✅ <b>Воздух в норме</b>\n\n{reason}\n\n{SEPARATOR}\n\n{}\n\n{SEPARATOR}\n\n{}",
+        readings_block(cfg, r),
+        footer(time)
+    )
+}
+
+pub fn improved_reason(m: Metric, from: Level, to: Level) -> String {
+    format!("📉 <b>{}</b>: {} → {}", m.label(), from.emoji(), to.emoji())
+}
+
 pub fn worsened_reason(m: Metric, from: Level, to: Level) -> String {
     format!("📈 <b>{}</b>: {} → {}", m.label(), from.emoji(), to.emoji())
 }

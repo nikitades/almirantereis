@@ -226,7 +226,22 @@ async fn have_passed(w: &mut AirWorld, n: u64, unit: String) {
     w.clear();
 }
 
+#[given(regex = r"^the reading has held for (\d+) minutes?$")]
+async fn has_held(w: &mut AirWorld, n: u64) {
+    w.poll().await;
+    w.advance(duration(n, "minutes")).await;
+    w.clear();
+}
+
 // --- When: actions whose messages are checked ---
+
+/// Polls now and then every poll interval for `n` minutes with the same reading.
+#[when(regex = r"^the reading holds for (\d+) minutes?$")]
+async fn holds(w: &mut AirWorld, n: u64) {
+    w.clear();
+    w.poll().await;
+    w.advance(duration(n, "minutes")).await;
+}
 
 #[when("the bot polls the sensor")]
 async fn polls(w: &mut AirWorld) {

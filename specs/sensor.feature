@@ -7,7 +7,7 @@ Feature: Sensor availability
   @SENS-001
   Scenario: The first reading after start notifies if something is already bad
     Given the sensor reads co2=1700 pm25=5 pm10=10 humidity=50
-    When the bot polls the sensor
+    When the reading holds for 5 minutes
     Then the chat receives 1 message
     And the message contains "📈 CO₂: 🟢 → 🔴"
 
@@ -21,7 +21,7 @@ Feature: Sensor availability
   @SENS-003
   Scenario: A metric that drops out and comes back does not re-notify
     Given the sensor reads co2=1100 pm25=5 pm10=10 humidity=50
-    And the bot has polled the sensor
+    And the reading has held for 5 minutes
     And the sensor reads co2=unavailable
     And the bot has polled the sensor
     And the sensor reads co2=1100
@@ -31,7 +31,7 @@ Feature: Sensor availability
   @SENS-004
   Scenario: An unreachable sensor is quiet and keeps the state
     Given the sensor reads co2=1100 pm25=5 pm10=10 humidity=50
-    And the bot has polled the sensor
+    And the reading has held for 5 minutes
     And the sensor is unreachable
     And the bot has polled the sensor
     And the sensor reads co2=1100 pm25=5 pm10=10 humidity=50
