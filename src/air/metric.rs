@@ -89,6 +89,15 @@ pub enum Level {
 impl Level {
     pub const ALL: [Level; 4] = [Level::Green, Level::Yellow, Level::Red, Level::Black];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Green => "green",
+            Level::Yellow => "yellow",
+            Level::Red => "red",
+            Level::Black => "black",
+        }
+    }
+
     pub fn emoji(self) -> &'static str {
         match self {
             Level::Green => "🟢",

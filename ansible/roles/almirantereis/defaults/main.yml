@@ -26,6 +26,10 @@ almirantereis_air:
   history:
     path: data/history.sqlite
     retention: 30d
+  journal:
+    path: data/logs/air.log
+    max_size_mb: 5
+    keep: 5
   metrics:
     co2:
       entity: sensor.living_room_air_monitor_co2_carbon_dioxide

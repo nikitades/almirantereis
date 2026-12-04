@@ -4,10 +4,12 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
+use serde_json::json;
 
 use super::chart;
 use super::config::AirConfig;
 use super::history::History;
+use super::journal::Journal;
 use super::message::{self, MORNING_REASON};
 use super::metric::{Level, Metric, Reading};
 use crate::bot::{CommandInfo, Module, Poster, Reply};
@@ -65,6 +67,31 @@ impl Track {
     }
 }
 
+impl Track {
+    /// What the journal shows for one metric on one poll.
+    fn diag(
+        &self,
+        value: Option<f64>,
+        raw: Option<Level>,
+        prev: Level,
+        reported: Level,
+    ) -> serde_json::Value {
+        let since: serde_json::Map<String, serde_json::Value> = Level::ALL
+            .into_iter()
+            .zip(self.since)
+            .filter_map(|(l, t)| Some((l.name().to_string(), stamp(t?).into())))
+            .collect();
+        json!({
+            "value": value,
+            "raw": raw.map(Level::name),
+            "prev": prev.name(),
+            "level": self.level.name(),
+            "reported": reported.name(),
+            "since": since,
+        })
+    }
+}
+
 #[derive(Default)]
 struct State {
     tracks: HashMap<Metric, Track>,
@@ -86,6 +113,7 @@ pub struct AirModule {
     state: Mutex<State>,
     /// Picture styles in random order.
     styles: Mutex<StyleBag>,
+    journal: Option<Journal>,
 }
 
 /// Hands out picture styles in random order: each one once before any repeats,
@@ -157,20 +185,41 @@ impl AirModule {
             history,
             state: Mutex::default(),
             styles: Mutex::new(StyleBag::new()),
+            journal: None,
         })
+    }
+
+    /// Writes every poll, level change and notification to a diagnostic journal.
+    pub fn with_journal(mut self, journal: Journal) -> Self {
+        self.journal = Some(journal);
+        self
     }
 
     /// One poll: read the sensor, update levels, post a notification if one is due.
     pub async fn tick(&self, poster: &Poster) -> Result<()> {
-        let reading = self.source.read().await?;
+        let reading = match self.source.read().await {
+            Ok(r) => r,
+            Err(e) => {
+                self.journal(
+                    self.clock.now(),
+                    "READ_FAILED",
+                    json!({ "error": format!("{e:#}") }),
+                );
+                return Err(e);
+            }
+        };
         let now = self.clock.now();
         if let Err(e) = self.history.record(now, &reading) {
             log::warn!("air: storing reading failed: {e:#}");
         }
-        if let Some(text) = self.decide(&reading, now) {
-            poster.reply(self.with_chart(text, now).await).await?;
+        let Some(text) = self.decide(&reading, now) else {
+            return Ok(());
+        };
+        let sent = poster.reply(self.with_chart(text, now).await).await;
+        if let Err(e) = &sent {
+            self.journal(now, "SEND_FAILED", json!({ "error": format!("{e:#}") }));
         }
-        Ok(())
+        sent
     }
 
     /// Every message goes out as the caption of the 24-hour chart (styles take turns);
@@ -231,18 +280,28 @@ impl AirModule {
         let mut big_improvement = false;
         let mut worst = Level::Green;
         let mut levels = HashMap::new();
+        let mut diag = serde_json::Map::new();
         for m in Metric::ALL {
+            let reported = st.reported.get(&m).copied().unwrap_or_default();
             let track = st.tracks.entry(m).or_default();
             let prev = track.level;
-            if let Some(&v) = reading.get(&m) {
-                let raw = self.cfg.metric(m).next_level(prev, v);
+            let value = reading.get(&m).copied();
+            let raw = value.map(|v| self.cfg.metric(m).next_level(prev, v));
+            if let Some(raw) = raw {
                 track.update(raw, now, hold);
             }
             let cur = track.level;
+            diag.insert(m.key().into(), track.diag(value, raw, prev, reported));
+            if cur != prev {
+                self.journal(
+                    now,
+                    "LEVEL",
+                    json!({ "metric": m.key(), "from": prev.name(), "to": cur.name(), "value": value }),
+                );
+            }
             if cur > prev {
                 worsened.push(message::worsened_reason(m, prev, cur));
             }
-            let reported = st.reported.get(&m).copied().unwrap_or_default();
             if cur < reported {
                 improved.push(message::improved_reason(m, reported, cur));
                 big_improvement |= reported as usize - cur as usize >= 2;
@@ -256,42 +315,79 @@ impl AirModule {
             st.timer_start = None;
             st.pending = false;
         }
-        let text = |reason: String, recovered: bool| {
-            let time = self.local_time(now);
-            if recovered {
-                message::recovered(&self.cfg, reading, &reason, &time)
-            } else {
-                message::notification(&self.cfg, reading, &reason, &time)
-            }
-        };
-        let text = if quiet {
+        let (decision, reason) = if quiet {
             if worst != Level::Green {
                 st.timer_start.get_or_insert(now);
                 st.pending |= !worsened.is_empty();
             }
-            None
+            let held = !worsened.is_empty() || !improved.is_empty();
+            (if held { "quiet:held" } else { "quiet" }, None)
         } else if worst == Level::Green {
             // Back to green after something was reported.
-            (!improved.is_empty()).then(|| text(improved.join("\n"), true))
+            if improved.is_empty() {
+                ("none", None)
+            } else {
+                ("recovered", Some(improved.join("\n")))
+            }
         } else if !worsened.is_empty() {
-            Some(text(worsened.join("\n"), false))
+            ("worsened", Some(worsened.join("\n")))
         } else if st.pending {
-            Some(text(MORNING_REASON.to_string(), false))
+            ("morning", Some(MORNING_REASON.to_string()))
         } else if big_improvement {
-            Some(text(improved.join("\n"), false))
+            ("improved", Some(improved.join("\n")))
         } else {
             let start = *st.timer_start.get_or_insert(now);
             let elapsed = (now - start).to_std().unwrap_or_default();
-            (elapsed >= self.cfg.reminder_after)
-                .then(|| text(message::reminder_reason(self.cfg.reminder_after), false))
+            if elapsed >= self.cfg.reminder_after {
+                (
+                    "reminder",
+                    Some(message::reminder_reason(self.cfg.reminder_after)),
+                )
+            } else {
+                ("none", None)
+            }
         };
 
-        let text = text?;
+        self.journal(
+            now,
+            "POLL",
+            json!({
+                "local": self.local_time(now),
+                "quiet": quiet,
+                "metrics": diag,
+                "timer_start": st.timer_start.map(stamp),
+                "night_pending": st.pending,
+                "decision": decision,
+            }),
+        );
+
+        let reason = reason?;
+        self.journal(
+            now,
+            "NOTIFY",
+            json!({ "kind": decision, "reason": reason.replace("<b>", "").replace("</b>", "") }),
+        );
+        let time = self.local_time(now);
+        let text = if decision == "recovered" {
+            message::recovered(&self.cfg, reading, &reason, &time)
+        } else {
+            message::notification(&self.cfg, reading, &reason, &time)
+        };
         st.timer_start = (worst != Level::Green).then_some(now);
         st.pending = false;
         st.reported = levels;
         Some(text)
     }
+
+    fn journal(&self, now: DateTime<Utc>, event: &str, data: serde_json::Value) {
+        if let Some(j) = &self.journal {
+            j.write(now, event, data);
+        }
+    }
+}
+
+fn stamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 #[async_trait]
@@ -334,6 +430,69 @@ impl Module for AirModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct NoSource;
+
+    #[async_trait]
+    impl Source for NoSource {
+        async fn read(&self) -> Result<Reading> {
+            bail!("not used")
+        }
+    }
+
+    #[test]
+    fn journal_records_polls_level_changes_and_notifications() {
+        let dir = std::env::temp_dir().join(format!("co2-module-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cfg = crate::config::Config::load("config.yaml.default")
+            .unwrap()
+            .air
+            .unwrap();
+        cfg.journal.path = dir.join("air.log").to_string_lossy().into_owned();
+        let journal = Journal::open(&cfg.journal).unwrap();
+        let history = Arc::new(History::open(":memory:", cfg.history.retention).unwrap());
+        let air = AirModule::new(
+            cfg,
+            Arc::new(NoSource),
+            Arc::new(crate::clock::SystemClock),
+            history,
+        )
+        .unwrap()
+        .with_journal(journal);
+
+        // 10:00 Lisbon (UTC in winter): CO₂ goes yellow and holds for 5 minutes.
+        let t0 = DateTime::parse_from_rfc3339("2026-11-30T10:00:00Z")
+            .unwrap()
+            .to_utc();
+        let reading: Reading = [
+            (Metric::Co2, 1100.0),
+            (Metric::Pm25, 5.0),
+            (Metric::Pm10, 10.0),
+            (Metric::Humidity, 50.0),
+        ]
+        .into();
+        let sent: Vec<bool> = (0..=5)
+            .map(|i| air.decide(&reading, t0 + TimeDelta::minutes(i)).is_some())
+            .collect();
+        assert_eq!(sent, [false, false, false, false, false, true]);
+
+        let log = std::fs::read_to_string(dir.join("air.log")).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.iter().filter(|l| l.contains(" POLL {")).count(), 6);
+        assert!(lines[0].starts_with("2026-11-30T10:00:00Z POLL {"));
+        assert!(lines[0].contains(r#""co2":{"level":"green","prev":"green","raw":"yellow","reported":"green","since":{"yellow":"2026-11-30T10:00:00Z"},"value":1100.0}"#), "{}", lines[0]);
+        assert!(lines[0].contains(r#""decision":"none""#));
+        let tail = &lines[lines.len() - 3..];
+        assert!(tail[0].starts_with("2026-11-30T10:05:00Z LEVEL"));
+        assert!(tail[0].contains(r#""from":"green""#) && tail[0].contains(r#""to":"yellow""#));
+        assert!(tail[1].contains(r#""decision":"worsened""#));
+        assert!(
+            tail[2].contains(r#"NOTIFY {"kind":"worsened","reason":"📈 CO₂: 🟢 → 🟡"}"#),
+            "{}",
+            tail[2]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn style_bag_shows_every_style_before_repeating_and_never_twice_in_a_row() {

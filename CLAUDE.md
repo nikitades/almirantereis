@@ -24,7 +24,8 @@ improvements are reported on all-green or a two-level drop since the last notifi
 
 - `src/bot.rs` — core: `Module` trait, command routing, chat filter, `Poster`.
 - `src/air/` — air module: config/levels/hysteresis, messages, notification state machine,
-  `history.rs` (SQLite), `chart/` (SVG composed by hand, rasterised with resvg; zones come from config
+  `history.rs` (SQLite), `journal.rs` (diagnostic log of every poll/level change/notification,
+  `<UTC> <EVENT> <JSON>` lines in size-rotated `data/logs/air.log*`), `chart/` (SVG composed by hand, rasterised with resvg; zones come from config
   thresholds; `theme.rs` lists palettes and the 50 templates = palette + `scene.rs` + `dog.rs` pose + `meme.rs` overlay;
   dog art lives in `assets/dogs/*.svg`, fonts in `assets/fonts`).
 - `src/homeassistant.rs` — `Source` over the HA REST API (`/api/states/<entity>`).

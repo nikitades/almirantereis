@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
-use co2_aware::air::{AirModule, History};
+use co2_aware::air::{AirModule, History, Journal};
 use co2_aware::bot::{Bot, Module};
 use co2_aware::clock::SystemClock;
 use co2_aware::config::{Config, Secrets};
@@ -45,12 +45,17 @@ async fn main() -> Result<()> {
                 air.history.path.as_str()
             };
             let history = Arc::new(History::open(db, air.history.retention)?);
-            Some(Arc::new(AirModule::new(
-                air,
-                Arc::new(source),
-                Arc::new(SystemClock),
-                history,
-            )?))
+            // `check` must not write the journal either.
+            let journal = if check {
+                None
+            } else {
+                Some(Journal::open(&air.journal)?)
+            };
+            let module = AirModule::new(air, Arc::new(source), Arc::new(SystemClock), history)?;
+            Some(Arc::new(match journal {
+                Some(j) => module.with_journal(j),
+                None => module,
+            }))
         }
         None => None,
     };

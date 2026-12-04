@@ -25,6 +25,12 @@ air:
   history:
     path: data/history.sqlite
     retention: 30d
+  # Diagnostic journal: one line per poll with readings, levels and the notification decision,
+  # plus level changes and notifications. Size-rotated: air.log, air.log.1 .. air.log.<keep>.
+  journal:
+    path: data/logs/air.log
+    max_size_mb: 5
+    keep: 5
 
   # Levels: green < yellow < red < black.
   # above: value >= threshold reaches the level; below: value < threshold reaches it.

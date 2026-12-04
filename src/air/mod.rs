@@ -4,13 +4,15 @@
 mod chart;
 mod config;
 mod history;
+mod journal;
 mod message;
 mod metric;
 mod module;
 
 pub use chart::{STYLES as CHART_STYLES, Zone, render as render_chart, zones};
-pub use config::{AirConfig, HistoryConfig, MetricConfig, QuietHours, Thresholds};
+pub use config::{AirConfig, HistoryConfig, JournalConfig, MetricConfig, QuietHours, Thresholds};
 pub use history::{History, Point, Series};
+pub use journal::Journal;
 pub use message::ADVICE;
 pub use metric::{Level, Metric, Reading};
 pub use module::{AirModule, HISTORY_WINDOW, Source};

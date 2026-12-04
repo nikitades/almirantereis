@@ -138,6 +138,44 @@ pub struct AirConfig {
     pub metrics: HashMap<Metric, MetricConfig>,
     #[serde(default)]
     pub history: HistoryConfig,
+    #[serde(default)]
+    pub journal: JournalConfig,
+}
+
+/// Diagnostic journal of polls, level changes and notification decisions.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JournalConfig {
+    #[serde(default = "default_journal_path")]
+    pub path: String,
+    /// Rotate when the file would grow past this.
+    #[serde(default = "default_journal_size")]
+    pub max_size_mb: u64,
+    /// Rotated files to keep (`air.log.1` .. `air.log.<keep>`).
+    #[serde(default = "default_journal_keep")]
+    pub keep: usize,
+}
+
+impl Default for JournalConfig {
+    fn default() -> Self {
+        Self {
+            path: default_journal_path(),
+            max_size_mb: default_journal_size(),
+            keep: default_journal_keep(),
+        }
+    }
+}
+
+fn default_journal_path() -> String {
+    "data/logs/air.log".into()
+}
+
+fn default_journal_size() -> u64 {
+    5
+}
+
+fn default_journal_keep() -> usize {
+    5
 }
 
 #[derive(Debug, Clone, Deserialize)]
