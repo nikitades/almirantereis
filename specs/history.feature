@@ -1,7 +1,9 @@
 Feature: History chart
   Every poll is stored. /now answers with a picture of the last 24 hours of every metric
   (level zones drawn from the configured thresholds), captioned with the current measurements.
-  Pictures come in 50 styles in random order: every style is shown once before any repeats.
+  The dog in the picture follows the air: calm (at most one yellow), alert (anything worse
+  without black) or panicking (any black), with 50 pictures each, in random order:
+  every picture of a mood is shown once before any repeats.
 
   Background:
     Given it is 10:00 in Lisbon
@@ -39,7 +41,7 @@ Feature: History chart
     And the message contains "🟢 CO₂ — 600 ppm"
 
   @HIST-003
-  Scenario: Every picture style is shown once before any repeats
+  Scenario: Every picture of a mood is shown once before any repeats
     Given the sensor reads co2=600 pm25=5 pm10=10 humidity=50
     And 1 hour has passed
     When the chat sends "/now" 50 times
@@ -62,3 +64,15 @@ Feature: History chart
     When the chat sends "/now"
     Then the chat receives 1 message
     And the message contains "⚠️ Не удалось выполнить /now"
+
+  @HIST-006
+  Scenario: Calm, alert and panicking dogs have 50 pictures each
+    Given the sensor reads co2=600 pm25=5 pm10=10 humidity=50
+    And 1 hour has passed
+    And the chat has sent "/now" 50 times
+    And the sensor reads co2=1700
+    And the chat has sent "/now" 50 times
+    And the sensor reads co2=2500
+    When the chat sends "/now" 50 times
+    Then the chat receives 50 pictures
+    And all 150 pictures so far are different

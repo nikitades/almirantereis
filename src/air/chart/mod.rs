@@ -1,10 +1,13 @@
-//! Renders the 24-hour history as a cyberpunk PNG: a themed header with a night-vision Malinois,
+//! Renders the 24-hour history as a cyberpunk PNG: a themed header with a night-vision Malinois
+//! (calm, alert or panicking, as the air goes),
 //! then one panel per metric with zone bands drawn from the config thresholds.
 //!
 //! Pictures are composed as SVG and rasterised with resvg; fonts are embedded from `assets/fonts`.
 
 mod dog;
 mod meme;
+mod mood;
+mod props;
 mod scene;
 mod svg;
 mod theme;
@@ -23,8 +26,16 @@ use super::metric::Level;
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 1280;
 
-/// Number of picture styles.
-pub const STYLES: usize = theme::TEMPLATES.len();
+pub use mood::Mood;
+
+/// Picture styles: `PER_MOOD` for each mood, calm first, then alert, then panic.
+pub const STYLES: usize = theme::COUNT;
+pub const PER_MOOD: usize = theme::PER_MOOD;
+
+/// Style number of the `i`-th template of a mood.
+pub fn style(mood: Mood, i: usize) -> usize {
+    mood.index() * PER_MOOD + i % PER_MOOD
+}
 
 /// A value band with one level: `lo <= v < hi` (bounds may be infinite).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,7 +232,7 @@ mod tests {
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
             assert!(!seen.contains(&png), "style {style} repeats another one");
             if let Some(dir) = &dir {
-                std::fs::write(format!("{dir}/style-{style:02}.png"), &png).unwrap();
+                std::fs::write(format!("{dir}/style-{style:03}.png"), &png).unwrap();
             }
             seen.push(png);
         }

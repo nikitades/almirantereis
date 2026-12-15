@@ -9,7 +9,10 @@ mod message;
 mod metric;
 mod module;
 
-pub use chart::{STYLES as CHART_STYLES, Zone, render as render_chart, zones};
+pub use chart::{
+    Mood, PER_MOOD as CHART_STYLES_PER_MOOD, STYLES as CHART_STYLES, Zone, render as render_chart,
+    style as chart_style, zones,
+};
 pub use config::{AirConfig, HistoryConfig, JournalConfig, MetricConfig, QuietHours, Thresholds};
 pub use history::{History, Point, Series};
 pub use journal::Journal;

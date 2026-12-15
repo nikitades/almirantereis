@@ -82,6 +82,8 @@ struct AirWorld {
     chat: Arc<FakeChat>,
     air: Arc<AirModule>,
     bot: Bot,
+    /// Pictures from earlier steps, kept when their messages are cleared.
+    archive: Vec<Vec<u8>>,
 }
 
 impl fmt::Debug for AirWorld {
@@ -148,11 +150,14 @@ impl AirWorld {
             chat,
             air,
             bot,
+            archive: Vec::new(),
         }
     }
 
-    fn clear(&self) {
-        self.chat.0.lock().unwrap().clear();
+    fn clear(&mut self) {
+        let sent = std::mem::take(&mut *self.chat.0.lock().unwrap());
+        self.archive
+            .extend(sent.into_iter().filter_map(|s| s.picture));
     }
 
     async fn poll(&self) {
@@ -207,6 +212,14 @@ async fn sensor_reads(w: &mut AirWorld, spec: String) {
             reading.insert(metric, v.parse().unwrap());
         }
     }
+}
+
+#[given(regex = r#"^the chat has sent "([^"]*)" (\d+) times$"#)]
+async fn chat_has_sent(w: &mut AirWorld, text: String, n: usize) {
+    for _ in 0..n {
+        w.bot.handle_message(CHAT, &text).await.unwrap();
+    }
+    w.clear();
 }
 
 #[given("the sensor is unreachable")]
@@ -376,6 +389,15 @@ async fn all_pictures_differ(w: &mut AirWorld) {
     let pics: Vec<Vec<u8>> = w.sent().into_iter().filter_map(|s| s.picture).collect();
     let unique: std::collections::HashSet<&Vec<u8>> = pics.iter().collect();
     assert_eq!(unique.len(), pics.len(), "some pictures repeat");
+}
+
+#[then(regex = r"^all (\d+) pictures so far are different$")]
+async fn all_so_far_differ(w: &mut AirWorld, n: usize) {
+    let mut pics = w.archive.clone();
+    pics.extend(w.sent().into_iter().filter_map(|s| s.picture));
+    assert_eq!(pics.len(), n, "pictures so far");
+    let unique: std::collections::HashSet<&Vec<u8>> = pics.iter().collect();
+    assert_eq!(unique.len(), n, "some pictures repeat");
 }
 
 #[then(regex = r"^picture (\d+) is the same as picture (\d+)$")]

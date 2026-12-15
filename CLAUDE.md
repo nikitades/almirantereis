@@ -3,7 +3,8 @@
 Telegram bot (Rust) for one group/channel. Modules plug into the bot core; the first one is
 `air`: it reads PM2.5, PM10, CO2 and humidity from Home Assistant, posts traffic-light notifications,
 stores every poll in SQLite and answers `/now` with the measurements captioning a 24h PNG chart
-(50 cyberpunk styles with a night-vision Malinois, random order, all shown before any repeats);
+(cyberpunk, a night-vision Malinois whose mood follows the air: calm / alert / panic, 50 templates
+each, random order within a mood, all shown before any repeats);
 notifications come with the same chart. A level change counts only after holding `confirm_after` (5m);
 improvements are reported on all-green or a two-level drop since the last notification.
 
@@ -26,8 +27,9 @@ improvements are reported on all-green or a two-level drop since the last notifi
 - `src/air/` — air module: config/levels/hysteresis, messages, notification state machine,
   `history.rs` (SQLite), `journal.rs` (diagnostic log of every poll/level change/notification,
   `<UTC> <EVENT> <JSON>` lines in size-rotated `data/logs/air.log*`), `chart/` (SVG composed by hand, rasterised with resvg; zones come from config
-  thresholds; `theme.rs` lists palettes and the 50 templates = palette + `scene.rs` + `dog.rs` pose + `meme.rs` overlay;
-  dog art lives in `assets/dogs/*.svg`, fonts in `assets/fonts`).
+  thresholds; `mood.rs` picks calm/alert/panic from the levels; `theme.rs` lists palettes and the 3×50 templates
+  = palette + `scene.rs` + parametric dog `dog/` (pose, mood face, eyewear, hat, neckwear) + `props.rs`
+  prop and effect + `meme.rs` overlay; fonts in `assets/fonts`).
 - `src/homeassistant.rs` — `Source` over the HA REST API (`/api/states/<entity>`).
 - `src/telegram.rs` — minimal Bot API client (long polling, sendMessage, sendPhoto); strips the token from errors.
 - `src/main.rs` — wiring; reads `CONFIG_PATH` (config.yaml) and `SECRETS_PATH` (secrets.yaml).

@@ -111,12 +111,12 @@ pub struct AirModule {
     clock: Arc<dyn Clock>,
     history: Arc<History>,
     state: Mutex<State>,
-    /// Picture styles in random order.
-    styles: Mutex<StyleBag>,
+    /// Picture templates of each mood in random order.
+    styles: Mutex<[StyleBag; 3]>,
     journal: Option<Journal>,
 }
 
-/// Hands out picture styles in random order: each one once before any repeats,
+/// Hands out the templates of one mood in random order: each one once before any repeats,
 /// and never the same one twice in a row.
 struct StyleBag {
     order: Vec<usize>,
@@ -147,7 +147,7 @@ impl StyleBag {
 
     fn next(&mut self) -> usize {
         if self.order.is_empty() {
-            self.order = (0..chart::STYLES).collect();
+            self.order = (0..chart::PER_MOOD).collect();
             for i in (1..self.order.len()).rev() {
                 let j = (self.rand() % (i as u64 + 1)) as usize;
                 self.order.swap(i, j);
@@ -184,7 +184,7 @@ impl AirModule {
             clock,
             history,
             state: Mutex::default(),
-            styles: Mutex::new(StyleBag::new()),
+            styles: Mutex::new([StyleBag::new(), StyleBag::new(), StyleBag::new()]),
             journal: None,
         })
     }
@@ -215,16 +215,23 @@ impl AirModule {
         let Some(text) = self.decide(&reading, now) else {
             return Ok(());
         };
-        let sent = poster.reply(self.with_chart(text, now).await).await;
+        let sent = poster
+            .reply(self.with_chart(text, now, &reading).await)
+            .await;
         if let Err(e) = &sent {
             self.journal(now, "SEND_FAILED", json!({ "error": format!("{e:#}") }));
         }
         sent
     }
 
-    /// Every message goes out as the caption of the 24-hour chart (styles take turns);
-    /// plain text only when nothing is stored yet or the chart can't be drawn.
-    async fn with_chart(&self, text: String, now: DateTime<Utc>) -> Reply {
+    /// The dog's mood for a reading: calm, alert or panicking.
+    fn mood(&self, reading: &Reading) -> chart::Mood {
+        chart::Mood::of(reading.iter().map(|(&m, &v)| self.cfg.metric(m).level(v)))
+    }
+
+    /// Every message goes out as the caption of the 24-hour chart (templates of the reading's
+    /// mood take turns); plain text only when nothing is stored yet or the chart can't be drawn.
+    async fn with_chart(&self, text: String, now: DateTime<Utc>, reading: &Reading) -> Reply {
         let from = now - HISTORY_WINDOW;
         let series = match self.history.since(from) {
             Ok(s) if !s.values().all(Vec::is_empty) => s,
@@ -234,7 +241,8 @@ impl AirModule {
                 return Reply::Text(text);
             }
         };
-        let style = self.styles.lock().unwrap().next();
+        let mood = self.mood(reading);
+        let style = chart::style(mood, self.styles.lock().unwrap()[mood.index()].next());
         let cfg = self.cfg.clone();
         let png =
             tokio::task::spawn_blocking(move || chart::render(&cfg, &series, from, now, style))
@@ -409,7 +417,7 @@ impl Module for AirModule {
                 let reading = self.source.read().await?;
                 let now = self.clock.now();
                 let caption = message::measurements(&self.cfg, &reading, &self.local_time(now));
-                Ok(self.with_chart(caption, now).await)
+                Ok(self.with_chart(caption, now, &reading).await)
             }
             _ => bail!("air: unknown command /{name}"),
         }
@@ -500,13 +508,13 @@ mod tests {
         let mut prev = None;
         for _ in 0..20 {
             let mut seen = std::collections::HashSet::new();
-            for _ in 0..chart::STYLES {
+            for _ in 0..chart::PER_MOOD {
                 let s = bag.next();
                 assert_ne!(Some(s), prev);
                 prev = Some(s);
                 seen.insert(s);
             }
-            assert_eq!(seen.len(), chart::STYLES);
+            assert_eq!(seen.len(), chart::PER_MOOD);
         }
     }
 }
