@@ -1,7 +1,6 @@
 //! Picture styles: 3 moods × 50 templates, each a palette, a scene, the dog (pose, face, gear),
 //! a prop, an effect and a meme overlay.
 
-
 use anyhow::Result;
 
 use super::dog::{Dog, Eyewear, Hat, Neck, Pose};
