@@ -4,3 +4,4 @@ target/
 config.yaml
 secrets.yaml
 data/
+.DS_Store
